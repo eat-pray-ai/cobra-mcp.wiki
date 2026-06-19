@@ -1,0 +1,678 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>cobra-mcp: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/eat-pray-ai/cobra-mcp/cobramcp.go (75.3%)</option>
+				
+				<option value="file1">github.com/eat-pray-ai/cobra-mcp/handler.go (95.8%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">// Copyright 2026 eat-pray-ai &amp; OpenWaygate
+// SPDX-License-Identifier: Apache-2.0
+
+// Package cobramcp bridges Cobra CLI applications and MCP servers.
+package cobramcp
+
+import (
+        "cmp"
+        "context"
+        "errors"
+        "fmt"
+        "log/slog"
+        "net"
+        "net/http"
+        "os"
+        "strconv"
+        "strings"
+        "time"
+
+        "github.com/modelcontextprotocol/go-sdk/auth"
+        "github.com/modelcontextprotocol/go-sdk/mcp"
+        "github.com/modelcontextprotocol/go-sdk/oauthex"
+        "github.com/spf13/cobra"
+)
+
+const (
+        mcpShort       = "Start MCP server"
+        mcpLong        = "Start MCP server to handle requests from clients"
+        modeUsage      = "stdio|http"
+        hostUsage      = "Host to bind for HTTP mode"
+        portUsage      = "Port to listen on for HTTP mode"
+        baseURLUsage   = "Base URL for the MCP server (default http://&lt;host&gt;:&lt;port&gt;)"
+        statelessUsage = "Enable stateless HTTP mode (required for MCP 2026-07-28 clients)"
+
+        wellKnownOAuthPath = "/.well-known/oauth-protected-resource"
+
+        defaultPageSize        = 100
+        defaultReadHeaderTime  = 10 * time.Second
+        defaultShutdownTimeout = 10 * time.Second
+)
+
+// Config configures the MCP server and cobra command.
+type Config struct {
+        Implementation *mcp.Implementation
+        Auth           *AuthConfig
+        // HTTPOptions configures streamable HTTP; --stateless overrides Stateless.
+        HTTPOptions  *mcp.StreamableHTTPOptions
+        StdioOptions *mcp.StdioTransport
+        // ServerOptions defaults PageSize to 100 and Capabilities to &amp;mcp.ServerCapabilities{}.
+        ServerOptions *mcp.ServerOptions
+        // StdioOnly hides HTTP flags and forces stdio mode.
+        StdioOnly bool
+}
+
+// AuthConfig configures OAuth Bearer auth for HTTP mode.
+type AuthConfig struct {
+        // ResourceMetadata is served at /.well-known/oauth-protected-resource;
+        // auto-derived from baseUrl, AuthorizationServers, and BearerOptions.Scopes when nil.
+        ResourceMetadata     *oauthex.ProtectedResourceMetadata
+        TokenVerifier        auth.TokenVerifier
+        BearerOptions        *auth.RequireBearerTokenOptions
+        AuthorizationServers []string
+}
+
+// ServerAndCommand creates an MCP server and its "mcp" cobra subcommand.
+// It panics if cfg or cfg.Implementation is nil, or if cfg.Auth is non-nil
+// with a nil TokenVerifier.
+func ServerAndCommand(cfg *Config) (*mcp.Server, *cobra.Command) {
+        <span class="cov8" title="1">if cfg == nil </span>{
+                <span class="cov8" title="1">panic("cobramcp: nil Config")</span>
+        }
+        <span class="cov8" title="1">if cfg.Implementation == nil </span>{
+                <span class="cov8" title="1">panic("cobramcp: nil Config.Implementation")</span>
+        }
+        <span class="cov8" title="1">if cfg.Auth != nil &amp;&amp; cfg.Auth.TokenVerifier == nil </span>{
+                <span class="cov8" title="1">panic("cobramcp: nil AuthConfig.TokenVerifier")</span>
+        }
+        <span class="cov8" title="1">server := newServer(cfg)
+        cmd := newCommand(cfg, server)
+        return server, cmd</span>
+}
+
+func newServer(cfg *Config) *mcp.Server {
+        <span class="cov8" title="1">var opts mcp.ServerOptions
+        if cfg.ServerOptions != nil </span>{
+                <span class="cov8" title="1">opts = *cfg.ServerOptions
+</span>        }
+        <span class="cov8" title="1">opts.PageSize = cmp.Or(opts.PageSize, defaultPageSize)
+        if opts.Capabilities == nil </span>{
+                <span class="cov8" title="1">opts.Capabilities = &amp;mcp.ServerCapabilities{}
+</span>        }
+
+        <span class="cov8" title="1">return mcp.NewServer(cfg.Implementation, &amp;opts)</span>
+}
+
+// NewHTTPHandler creates an unauthenticated streamable-HTTP handler for server.
+func NewHTTPHandler(server *mcp.Server, opts *mcp.StreamableHTTPOptions) http.Handler {
+        <span class="cov8" title="1">return mcp.NewStreamableHTTPHandler(
+                func(*http.Request) *mcp.Server </span>{ <span class="cov8" title="1">return server }</span>, opts,
+        )
+}
+
+func buildHTTPHandler(cfg *Config, server *mcp.Server, authCfg *AuthConfig, stateless bool) http.Handler {
+        <span class="cov8" title="1">var opts mcp.StreamableHTTPOptions
+        if cfg.HTTPOptions != nil </span>{
+                <span class="cov8" title="1">opts = *cfg.HTTPOptions
+</span>        }
+        <span class="cov8" title="1">opts.Stateless = stateless
+        if opts.OnRequestSummary == nil </span>{
+                <span class="cov8" title="1">opts.OnRequestSummary = defaultRequestSummaryLogger
+</span>        }
+        <span class="cov8" title="1">handler := NewHTTPHandler(server, &amp;opts)
+        mux := http.NewServeMux()
+        if authCfg != nil </span>{
+                <span class="cov8" title="1">mux.Handle(
+                        wellKnownOAuthPath,
+                        auth.ProtectedResourceMetadataHandler(authCfg.ResourceMetadata),
+                )
+                authMiddleware := auth.RequireBearerToken(
+                        authCfg.TokenVerifier,
+                        authCfg.BearerOptions,
+                )
+                handler = authMiddleware(handler)
+</span>        }
+        <span class="cov8" title="1">mux.Handle("/mcp", handler)
+        return mux</span>
+}
+
+func defaultRequestSummaryLogger(ctx context.Context, summary mcp.StreamableHTTPRequestSummary) {
+        <span class="cov8" title="1">slog.DebugContext(
+                ctx, "mcp http request",
+                "method", summary.Method,
+                "id", summary.RequestID.Raw(),
+                "notification", summary.IsNotification,
+                "response", summary.IsResponse,
+        )
+</span>}
+
+func newCommand(cfg *Config, server *mcp.Server) *cobra.Command {
+        <span class="cov8" title="1">var (
+                mode      string
+                host      string
+                port      int
+                baseURL   string
+                stateless bool
+        )
+</span>
+        <span class="cov8" title="1">cmd := &amp;cobra.Command{
+                Use:   "mcp",
+                Short: mcpShort,
+                Long:  mcpLong,
+                RunE: func(cmd *cobra.Command, args []string) error </span>{
+                        <span class="cov8" title="1">if cfg.StdioOnly </span>{
+                                <span class="cov0" title="0">mode = "stdio"
+</span>                        }
+
+                        <span class="cov8" title="1">var err error
+                        ctx := cmp.Or(cmd.Context(), context.Background())
+</span>
+                        <span class="cov8" title="1">slog.InfoContext(
+                                ctx, "starting MCP server",
+                                "mode", mode,
+                                "name", cfg.Implementation.Name,
+                                "version", cfg.Implementation.Version,
+                        )
+</span>
+                        <span class="cov8" title="1">switch mode </span>{
+                        case "stdio":
+                                <span class="cov0" title="0">cmd.SilenceUsage = true
+                                var stdio mcp.StdioTransport
+                                if cfg.StdioOptions != nil </span>{
+                                        <span class="cov0" title="0">stdio = *cfg.StdioOptions
+</span>                                }
+                                <span class="cov0" title="0">t := &amp;mcp.LoggingTransport{
+                                        Transport: &amp;stdio,
+                                        Writer:    os.Stderr,
+</span>                                }
+                                <span class="cov0" title="0">err = server.Run(ctx, t)</span>
+                        case "http":
+                                <span class="cov0" title="0">cmd.SilenceUsage = true
+                                addr := net.JoinHostPort(host, strconv.Itoa(port))
+                                effectiveBaseURL := strings.TrimRight(cmp.Or(baseURL, "http://"+addr), "/")
+                                var resolvedAuth *AuthConfig
+                                if cfg.Auth != nil </span>{
+                                        <span class="cov0" title="0">resolvedAuth = resolveAuthDefaults(cfg.Auth, effectiveBaseURL)
+</span>                                } else {
+                                        <span class="cov0" title="0">slog.WarnContext(
+                                                ctx,
+                                                "no authentication configured; all MCP tools are exposed to any reachable client",
+                                        )
+</span>                                }
+                                <span class="cov0" title="0">slog.InfoContext(
+                                        ctx, "http server configuration",
+                                        "addr", addr,
+                                        "url", effectiveBaseURL+"/mcp",
+                                        "stateless", stateless,
+                                        "auth", resolvedAuth != nil,
+                                )
+                                httpHandler := buildHTTPHandler(cfg, server, resolvedAuth, stateless)
+                                err = serveHTTP(ctx, addr, httpHandler)</span>
+                        default:
+                                <span class="cov8" title="1">slog.ErrorContext(
+                                        ctx, "invalid mode",
+                                        "mode", mode, "valid_modes", "stdio, http",
+                                )
+                                return fmt.Errorf("invalid mode %q (valid modes: stdio, http)", mode)</span>
+                        }
+
+                        <span class="cov0" title="0">if err != nil </span>{
+                                <span class="cov0" title="0">slog.ErrorContext(
+                                        ctx, "starting server failed",
+                                        "error", err, "mode", mode,
+                                )
+                                return err
+</span>                        }
+                        <span class="cov0" title="0">return nil</span>
+                },
+        }
+
+        <span class="cov8" title="1">if !cfg.StdioOnly </span>{
+                <span class="cov8" title="1">cmd.Flags().StringVarP(&amp;mode, "mode", "m", "stdio", modeUsage)
+                cmd.Flags().StringVar(&amp;host, "host", "127.0.0.1", hostUsage)
+                cmd.Flags().IntVarP(&amp;port, "port", "p", 8216, portUsage)
+                cmd.Flags().StringVarP(&amp;baseURL, "baseUrl", "b", "", baseURLUsage)
+                cmd.Flags().BoolVar(&amp;stateless, "stateless", true, statelessUsage)
+</span>        }
+
+        <span class="cov8" title="1">return cmd</span>
+}
+
+func serveHTTP(ctx context.Context, addr string, handler http.Handler) error {
+        <span class="cov8" title="1">ln, err := (&amp;net.ListenConfig{}).Listen(ctx, "tcp", addr)
+        if err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+
+        <span class="cov8" title="1">srv := &amp;http.Server{
+                Handler:           handler,
+                ReadHeaderTimeout: defaultReadHeaderTime,
+</span>        }
+
+        <span class="cov8" title="1">stop := context.AfterFunc(ctx, func() </span>{
+                <span class="cov8" title="1">shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultShutdownTimeout)
+                defer cancel()
+                _ = srv.Shutdown(shutdownCtx)
+</span>        })
+        <span class="cov8" title="1">defer stop()
+</span>
+        <span class="cov8" title="1">err = srv.Serve(ln)
+        if errors.Is(err, http.ErrServerClosed) &amp;&amp; ctx.Err() != nil </span>{
+                <span class="cov8" title="1">return nil
+</span>        }
+        <span class="cov0" title="0">return err</span>
+}
+
+func resolveAuthDefaults(src *AuthConfig, baseURL string) *AuthConfig {
+        <span class="cov8" title="1">resolved := *src
+        var bearerOpts auth.RequireBearerTokenOptions
+        if src.BearerOptions != nil </span>{
+                <span class="cov8" title="1">bearerOpts = *src.BearerOptions
+</span>        }
+
+        <span class="cov8" title="1">baseURL = strings.TrimRight(baseURL, "/")
+        bearerOpts.ResourceMetadataURL = cmp.Or(bearerOpts.ResourceMetadataURL, baseURL+wellKnownOAuthPath)
+        resolved.BearerOptions = &amp;bearerOpts
+</span>
+        <span class="cov8" title="1">if resolved.ResourceMetadata == nil </span>{
+                <span class="cov8" title="1">resolved.ResourceMetadata = &amp;oauthex.ProtectedResourceMetadata{
+                        Resource:             baseURL + "/mcp",
+                        AuthorizationServers: resolved.AuthorizationServers,
+                        ScopesSupported:      bearerOpts.Scopes,
+</span>                }
+        }
+        <span class="cov8" title="1">return &amp;resolved</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">// Copyright 2026 eat-pray-ai &amp; OpenWaygate
+// SPDX-License-Identifier: Apache-2.0
+
+package cobramcp
+
+import (
+        "bytes"
+        "context"
+        "crypto/hmac"
+        "crypto/rand"
+        "crypto/sha256"
+        "encoding/hex"
+        "encoding/json/v2"
+        "io"
+        "log/slog"
+        "reflect"
+        "sync/atomic"
+
+        "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// ContextAware receives the request context before tool execution.
+type ContextAware interface {
+        SetContext(context.Context)
+}
+
+// ToolExecutionHook observes or blocks generated tool handlers.
+type ToolExecutionHook interface {
+        BeforeTool(ctx context.Context, toolName string, input any) error
+        AfterTool(ctx context.Context, toolName string, input any, err error)
+}
+
+var defaultToolExecutionHook atomic.Pointer[ToolExecutionHook]
+
+// SetDefaultToolExecutionHook installs or clears (nil) the process-wide tool hook.
+func SetDefaultToolExecutionHook(hook ToolExecutionHook) {
+        <span class="cov8" title="1">if hook == nil </span>{
+                <span class="cov8" title="1">defaultToolExecutionHook.Store(nil)
+                return
+</span>        }
+        <span class="cov8" title="1">defaultToolExecutionHook.Store(&amp;hook)</span>
+}
+
+func currentToolExecutionHook() ToolExecutionHook {
+        <span class="cov8" title="1">if hook := defaultToolExecutionHook.Load(); hook != nil </span>{
+                <span class="cov8" title="1">return *hook
+</span>        }
+        <span class="cov8" title="1">return nil</span>
+}
+
+func requestIDAttr[P mcp.Params](req *mcp.ServerRequest[P]) slog.Attr {
+        <span class="cov8" title="1">if req != nil &amp;&amp; req.GetID().IsValid() </span>{
+                <span class="cov8" title="1">return slog.Any("request_id", req.GetID().Raw())
+</span>        }
+        <span class="cov8" title="1">return slog.Attr{}</span>
+}
+
+func injectContext[T any](ctx context.Context, input *T) {
+        <span class="cov8" title="1">if ca, ok := any(input).(ContextAware); ok </span>{
+                <span class="cov8" title="1">ca.SetContext(ctx)
+                return
+</span>        }
+        <span class="cov8" title="1">if ca, ok := any(*input).(ContextAware); ok </span>{
+                <span class="cov8" title="1">if rv := reflect.ValueOf(*input); rv.Kind() != reflect.Pointer || !rv.IsNil() </span>{
+                        <span class="cov8" title="1">ca.SetContext(ctx)
+</span>                }
+        }
+}
+
+func runTool[In, Out any](
+        ctx context.Context, req *mcp.CallToolRequest, toolName string, input In,
+        op func(In) (Out, error),
+) (Out, string, error) {
+        <span class="cov8" title="1">var zero Out
+        injectContext(ctx, &amp;input)
+        hook := currentToolExecutionHook()
+        if hook != nil </span>{
+                <span class="cov8" title="1">if err := hook.BeforeTool(ctx, toolName, input); err != nil </span>{
+                        <span class="cov8" title="1">return zero, "", err
+</span>                }
+        }
+
+        <span class="cov8" title="1">out, err := op(input)
+        if hook != nil </span>{
+                <span class="cov8" title="1">hook.AfterTool(ctx, toolName, input, err)
+</span>        }
+
+        <span class="cov8" title="1">inputJSON, _ := json.Marshal(input)
+        if err != nil </span>{
+                <span class="cov8" title="1">slog.ErrorContext(
+                        ctx, err.Error(), "tool", toolName,
+                        "input", string(inputJSON), requestIDAttr(req),
+                )
+                return zero, "", err
+</span>        }
+        <span class="cov8" title="1">return out, string(inputJSON), nil</span>
+}
+
+// GenToolHandler wraps op as a typed MCP tool handler returning text content.
+func GenToolHandler[T any](
+        toolName string, op func(T, io.Writer) error,
+) mcp.ToolHandlerFor[T, any] {
+        <span class="cov8" title="1">return GenToolHandlerWithMRTR(
+                toolName,
+                func(_ context.Context, _ *mcp.CallToolRequest, input T, w io.Writer) (*mcp.CallToolResult, error) </span>{
+                        <span class="cov8" title="1">return nil, op(input, w)
+</span>                },
+        )
+}
+
+// GenStructuredToolHandler wraps op as a typed MCP tool handler returning structured content.
+func GenStructuredToolHandler[In, Out any](
+        toolName string, op func(In) (Out, error),
+) mcp.ToolHandlerFor[In, Out] {
+        <span class="cov8" title="1">return func(
+                ctx context.Context, req *mcp.CallToolRequest, input In,
+        ) (*mcp.CallToolResult, Out, error) </span>{
+                <span class="cov8" title="1">output, inputJSON, err := runTool(ctx, req, toolName, input, op)
+                if err != nil </span>{
+                        <span class="cov8" title="1">var zero Out
+                        return nil, zero, err
+</span>                }
+
+                <span class="cov8" title="1">slog.InfoContext(
+                        ctx, toolName, "input", inputJSON,
+                        "structured", true, requestIDAttr(req),
+                )
+                return nil, output, nil</span>
+        }
+}
+
+// GenToolHandlerWithMRTR wraps op as a typed MCP tool handler supporting MRTR.
+// Returning (nil, nil) from op emits the buffer as text content.
+func GenToolHandlerWithMRTR[T any](
+        toolName string,
+        op func(context.Context, *mcp.CallToolRequest, T, io.Writer) (*mcp.CallToolResult, error),
+) mcp.ToolHandlerFor[T, any] {
+        <span class="cov8" title="1">return func(
+                ctx context.Context, req *mcp.CallToolRequest, input T,
+        ) (*mcp.CallToolResult, any, error) </span>{
+                <span class="cov8" title="1">var writer bytes.Buffer
+                result, inputJSON, err := runTool(
+                        ctx, req, toolName, input,
+                        func(in T) (*mcp.CallToolResult, error) </span>{
+                                <span class="cov8" title="1">return op(ctx, req, in, &amp;writer)
+</span>                        },
+                )
+                <span class="cov8" title="1">if err != nil </span>{
+                        <span class="cov8" title="1">return nil, nil, err
+</span>                }
+
+                <span class="cov8" title="1">if result != nil </span>{
+                        <span class="cov8" title="1">slog.InfoContext(
+                                ctx, toolName, "input", inputJSON,
+                                "mrtr", true, requestIDAttr(req),
+                        )
+                        return result, nil, nil
+</span>                }
+
+                <span class="cov8" title="1">slog.InfoContext(
+                        ctx, toolName, "input", inputJSON,
+                        "output_length", writer.Len(), requestIDAttr(req),
+                )
+                return &amp;mcp.CallToolResult{
+                        Content: []mcp.Content{&amp;mcp.TextContent{Text: writer.String()}},
+                }, nil, nil</span>
+        }
+}
+
+func confirmStateMAC[T any](key []byte, input T) ([]byte, error) {
+        <span class="cov8" title="1">payload, err := json.Marshal(input, json.Deterministic(true))
+        if err != nil </span>{
+                <span class="cov0" title="0">return nil, err
+</span>        }
+        <span class="cov8" title="1">mac := hmac.New(sha256.New, key)
+        mac.Write(payload)
+        return mac.Sum(nil), nil</span>
+}
+
+func signConfirmState[T any](key []byte, input T) (string, error) {
+        <span class="cov8" title="1">sum, err := confirmStateMAC(key, input)
+        if err != nil </span>{
+                <span class="cov0" title="0">return "", err
+</span>        }
+        <span class="cov8" title="1">return hex.EncodeToString(sum), nil</span>
+}
+
+func verifyConfirmState[T any](key []byte, input T, state string) bool {
+        <span class="cov8" title="1">if state == "" </span>{
+                <span class="cov8" title="1">return false
+</span>        }
+        <span class="cov8" title="1">got, err := hex.DecodeString(state)
+        if err != nil </span>{
+                <span class="cov0" title="0">return false
+</span>        }
+        <span class="cov8" title="1">want, err := confirmStateMAC(key, input)
+        return err == nil &amp;&amp; hmac.Equal(got, want)</span>
+}
+
+// ConfirmThen wraps op with a single-round confirmation elicitation using an
+// HMAC-signed RequestState bound to the input.
+func ConfirmThen[T any](
+        msg func(T) string,
+        op func(T, io.Writer) error,
+) func(context.Context, *mcp.CallToolRequest, T, io.Writer) (*mcp.CallToolResult, error) {
+        <span class="cov8" title="1">var key [32]byte
+        _, _ = rand.Read(key[:])
+</span>
+        <span class="cov8" title="1">return func(
+                _ context.Context, req *mcp.CallToolRequest, input T, w io.Writer,
+        ) (*mcp.CallToolResult, error) </span>{
+                <span class="cov8" title="1">if len(req.Params.InputResponses) == 0 </span>{
+                        <span class="cov8" title="1">state, err := signConfirmState(key[:], input)
+                        if err != nil </span>{
+                                <span class="cov0" title="0">return nil, err
+</span>                        }
+                        <span class="cov8" title="1">return &amp;mcp.CallToolResult{
+                                InputRequests: mcp.InputRequestMap{
+                                        "confirm": &amp;mcp.ElicitParams{
+                                                Message: msg(input),
+                                        },
+                                },
+                                RequestState: state,
+                        }, nil</span>
+                }
+
+                <span class="cov8" title="1">if !verifyConfirmState(key[:], input, req.Params.RequestState) </span>{
+                        <span class="cov8" title="1">return &amp;mcp.CallToolResult{
+                                Content: []mcp.Content{
+                                        &amp;mcp.TextContent{Text: "invalid confirmation state"},
+                                },
+                                IsError: true,
+                        }, nil
+</span>                }
+
+                <span class="cov8" title="1">resp, ok := req.Params.InputResponses["confirm"].(*mcp.ElicitResult)
+                if !ok || resp == nil || resp.Action != "accept" </span>{
+                        <span class="cov8" title="1">return &amp;mcp.CallToolResult{
+                                Content: []mcp.Content{
+                                        &amp;mcp.TextContent{Text: "canceled by user"},
+                                },
+                                IsError: true,
+                        }, nil
+</span>                }
+
+                <span class="cov8" title="1">return nil, op(input, w)</span>
+        }
+}
+
+// GenPromptHandler wraps op as an MCP prompt handler.
+func GenPromptHandler(
+        name string,
+        op func(context.Context, *mcp.GetPromptRequest) ([]*mcp.PromptMessage, error),
+) mcp.PromptHandler {
+        <span class="cov8" title="1">return func(
+                ctx context.Context, req *mcp.GetPromptRequest,
+        ) (*mcp.GetPromptResult, error) </span>{
+                <span class="cov8" title="1">messages, err := op(ctx, req)
+                if err != nil </span>{
+                        <span class="cov8" title="1">slog.ErrorContext(ctx, err.Error(), "prompt", name, requestIDAttr(req))
+                        return nil, err
+</span>                }
+
+                <span class="cov8" title="1">slog.InfoContext(ctx, "prompt get", "prompt", name, requestIDAttr(req))
+                return &amp;mcp.GetPromptResult{Messages: messages}, nil</span>
+        }
+}
+
+// GenResourceHandler wraps op as a text MCP resource handler.
+func GenResourceHandler(
+        name string, mimeType string,
+        op func(context.Context, *mcp.ReadResourceRequest, io.Writer) error,
+) mcp.ResourceHandler {
+        <span class="cov8" title="1">return func(
+                ctx context.Context, req *mcp.ReadResourceRequest,
+        ) (*mcp.ReadResourceResult, error) </span>{
+                <span class="cov8" title="1">var writer bytes.Buffer
+                err := op(ctx, req, &amp;writer)
+                if err != nil </span>{
+                        <span class="cov8" title="1">slog.ErrorContext(
+                                ctx, err.Error(), "resource", name,
+                                "uri", req.Params.URI, requestIDAttr(req),
+                        )
+                        return nil, err
+</span>                }
+
+                <span class="cov8" title="1">slog.InfoContext(
+                        ctx, "resource read", "resource", name, "uri", req.Params.URI, requestIDAttr(req),
+                )
+                return &amp;mcp.ReadResourceResult{
+                        Contents: []*mcp.ResourceContents{
+                                {URI: req.Params.URI, MIMEType: mimeType, Text: writer.String()},
+                        },
+                }, nil</span>
+        }
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
